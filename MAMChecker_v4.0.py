@@ -1,11 +1,12 @@
-import os
+from os import chdir, listdir, makedirs, remove, sep, system, walk
+from os.path import abspath, dirname, exists, isabs, isdir, isfile, join, relpath, split, splitext
 from sys import argv, executable, exit
 from re import findall
 from subprocess import Popen
 from time import perf_counter, sleep
 PLATFORM = __import__("platform").system().upper()
 try:
-	os.chdir(os.path.abspath(os.path.dirname(__file__)))
+	chdir(abspath(dirname(__file__)))
 except:
 	pass
 EXIT_SUCCESS = 0
@@ -83,19 +84,20 @@ Debug = DebugLevel({"character":"D", "name":"Debug", "symbol":"[D]", "value":10}
 
 class PointerNode:
 	def __init__(self:object, filePath:str, parentPointerNode:object = None) -> object:
-		self.__filePath = os.path.abspath(str(filePath).replace("\"", "")) # must be an absolute path since __eq__ needs to use it
+		self.__filePath = abspath(str(filePath).replace("\"", "")) # must be an absolute path since __eq__ needs to use it
 		self.__lineIdx = 0 # the initialization value
 		self.__charIdx = -1 # the initialization value
 		self.__parentPointerNode = parentPointerNode if isinstance(parentPointerNode, PointerNode) else None
 		self.__children = None # initialization flag
 		self.__lines = None # initialization flag
 	def __getTxt(self:object, filePath:str) -> str|None: # get ``*.txt`` content
-		for coding in ("utf-8", "ANSI", "utf-16", "gbk"): # codings (add more codings here if necessary)
+		codings = ("utf-8", "gbk", "utf-16", "mbcs", "cp1252") if PLATFORM == "WINDOWS" else ("utf-8", "gbk", "utf-16", "cp1252")
+		for coding in codings: # codings (add more codings here if necessary)
 			try:
 				with open(filePath, "r", encoding = coding) as f:
 					content = f.read()
 				return content[1:] if content.startswith("\ufeff") else content # if utf-8 with BOM, remove BOM
-			except (UnicodeError, UnicodeDecodeError):
+			except (UnicodeError, UnicodeDecodeError, LookupError):
 				continue
 			except:
 				return None
@@ -161,11 +163,11 @@ class PointerNode:
 
 class Pointer:
 	def __init__(self:object, rootFilePath:str) -> object:
-		absRootFilePath = os.path.abspath(str(rootFilePath).replace("\"", ""))
+		absRootFilePath = abspath(str(rootFilePath).replace("\"", ""))
 		self.__pointerNodeStack = [] # stack (stack[0] is the root) # initialization flag
 		self.__pointerNodeStack.append(PointerNode(absRootFilePath)) # write separately to avoid the absence of this attribute caused by exceptions in PointerNode
 		self.__currentPointerNode = None # initialization flag
-		self.__baseFolderPath = os.path.split(absRootFilePath)[0]
+		self.__baseDirectoryPath = dirname(absRootFilePath)
 		self.__lastError = "Currently, there are no errors. "
 	def initialize(self:object) -> bool:
 		if self.__pointerNodeStack and self.__pointerNodeStack[0].initialize():
@@ -249,7 +251,7 @@ class Pointer:
 	def getCurrentLocation(self:object) -> tuple:
 		if self.isInitialized():
 			tp = self.__currentPointerNode.getCurrentLocation()
-			return (os.path.relpath(str(tp[0]), self.__baseFolderPath), tp[1], tp[2]) if isinstance(tp, tuple) else None
+			return (relpath(str(tp[0]), self.__baseDirectoryPath), tp[1], tp[2]) if isinstance(tp, tuple) else None
 		else:
 			return None
 	def getCurrentLocationDescription(self:object) -> str:
@@ -266,7 +268,7 @@ class Pointer:
 			self.__lastError = "The flag for calling the pointer node adding method function is unclear. "
 			return False
 		strippedFilePath = filePath.replace("\"", "").strip()
-		absFilePath = os.path.abspath(strippedFilePath if os.path.isabs(strippedFilePath) else os.path.join(self.__baseFolderPath, strippedFilePath))
+		absFilePath = abspath(strippedFilePath if isabs(strippedFilePath) else join(self.__baseDirectoryPath, strippedFilePath))
 		if absFilePath in self.__pointerNodeStack:
 			self.__lastError = "The file \"{0}\" has been in the stack for resolving. Please check and make sure that there are no recursive calls. ".format(absFilePath).replace("\\", "\\\\")
 			return False
@@ -282,7 +284,7 @@ class Pointer:
 			self.__lastError = "Failed to initialize the call to \"{0}\". ".format(absFilePath).replace("\\", "\\\\")
 			return False
 	def getBaseFolderPath(self:object) -> str:
-		return self.__baseFolderPath
+		return self.__baseDirectoryPath
 	def getLastError(self:object) -> str:
 		return self.__lastError
 	def getTree(self:object, indentationSymbol:str = "\t", indentationCount:int = 0) -> str:
@@ -292,7 +294,7 @@ class Pointer:
 			while stack:
 				node, level = stack.pop()
 				if node.isInitialized():
-					res.append("{0}{1}".format(str(indentationSymbol) * level, os.path.relpath(node.getFilePath(), self.__baseFolderPath)))
+					res.append("{0}{1}".format(str(indentationSymbol) * level, relpath(node.getFilePath(), self.__baseDirectoryPath)))
 					stack.extend([(n, level + 1) for n in node.getChildren(isReversed = True)])
 			return "\n".join(res)
 		else:
@@ -318,13 +320,13 @@ class StructureNode:
 			elif self.__header.startswith("\\documentclass"):
 				self.__type = "DocumentClass"
 				self.__descriptor = None
-			elif (																						\
-				(																					\
+			elif (																										\
+				(																										\
 					self.__header.startswith("\\section{") or self.__header.startswith("\\section*{")					\
 					or self.__header.startswith("\\subsection{") or self.__header.startswith("\\subsection*{")			\
-					or self.__header.startswith("\\subsubsection{") or self.__header.startswith("\\subsubsection*{")		\
-				)																					\
-				and self.__header.endswith("}")															\
+					or self.__header.startswith("\\subsubsection{") or self.__header.startswith("\\subsubsection*{")	\
+				)																										\
+				and self.__header.endswith("}")																			\
 			):
 				self.__type = "S" + self.__header[2:self.__header.index("{")]
 				self.__descriptor = self.__header[self.__header.index("{") + 1:-1].strip()
@@ -364,7 +366,7 @@ class StructureNode:
 					"Environment" == self.__type and footer[5:-1] == self.__descriptor
 					or "document" == footer[5:-1] and self.__type in ("Section", "Section*", "Subsection", "Subsection*", "Subsubsection", "Subsubsection*")
 				)
-			elif (footer.startswith("\\section{") or footer.startswith("\\section*{") or footer.startswith("\\subsection{") or footer.startswith("\\subsection*{") or footer.startswith("\\subsubsection") or footer.startswith("\\subsubsection*")) and footer.endswith("}"):
+			elif (footer.startswith("\\section{") or footer.startswith("\\section*{") or footer.startswith("\\subsection{") or footer.startswith("\\subsection*{") or footer.startswith("\\subsubsection{") or footer.startswith("\\subsubsection*{")) and footer.endswith("}"):
 				if self.__type in ("Section", "Section*"):
 					return footer.startswith("\\section{") or footer.startswith("\\section*{") # only "\\section" and "\\section*" are allowed
 				elif self.__type in ("Subsection", "Subsection*"):
@@ -385,7 +387,7 @@ class StructureNode:
 			return None
 	def setFooter(self:object, footer:str) -> bool:
 		bRet = self.isFooterAccepted(footer)
-		if bRet and self.__header not in ("DocumentClass", "Section", "Section*", "Subsection", "Subsubsection"): # the "documentclass" and section-like structures do not require footnotes
+		if bRet and self.__type not in ("DocumentClass", "Section", "Section*", "Subsection", "Subsection*", "Subsubsection", "Subsubsection*"): # the "documentclass" and section-like structures do not require footers
 			self.__footer = footer
 		return bRet
 	def addPlainText(self:object, strings:str = "") -> bool:
@@ -458,15 +460,15 @@ class Structure:
 			return False
 	def addStructureNode(self:object, header:str) -> bool:
 		if self.isInitialized() and isinstance(header, str):
-			while (																									\
-				(																									\
-					(																								\
-						header.startswith("\\documentclass") or header.startswith("\\section{") or header.startswith("\\section*{")			\
+			while (																														\
+				(																														\
+					(																													\
+						header.startswith("\\documentclass") or header.startswith("\\section{") or header.startswith("\\section*{")		\
 						or header.startswith("\\subsection{") or header.startswith("\\subsection*{")									\
-						or header.startswith("\\subsubsection{") or header.startswith("\\subsubsection*{")							\
-					)																								\
-					and header.endswith("}") or "\\begin{thebibliography}" == header											\
-				) and self.__currentStructureNode.isFooterAccepted(header)													\
+						or header.startswith("\\subsubsection{") or header.startswith("\\subsubsection*{")								\
+					)																													\
+					and header.endswith("}") or "\\begin{thebibliography}" == header													\
+				) and self.__currentStructureNode.isFooterAccepted(header)																\
 			): # go back to the parent node if the footer is accepted
 				self.__currentStructureNode = self.__currentStructureNode.getParent()
 			structureNode = StructureNode(header = header, parent = self.__currentStructureNode)
@@ -482,8 +484,10 @@ class Structure:
 			return self.__currentStructureNode != self.__rootStructureNode and self.__currentStructureNode.isFooterAccepted(footer)
 		else:
 			return None
-	def leaveCurrentStructureNode(self:object, footer:str = "", leavingQueue:list = []) -> bool:
-		if isinstance(leavingQueue, list):
+	def leaveCurrentStructureNode(self:object, footer:str = "", leavingQueue:list|None = None) -> bool:
+		if leavingQueue is None:
+			leavingQueue = []
+		elif isinstance(leavingQueue, list):
 			leavingQueue.clear()
 		else:
 			return None
@@ -506,7 +510,7 @@ class Structure:
 			self.leaveCurrentStructureNode("Root")
 		return self.__currentStructureNode == self.__rootStructureNode
 	def getMedia(self:object, mediumType:str|tuple|list|None = None, indentationSymbol:str = "\t", indentationCount:int = 0) -> str:
-		if self.isInitialized() and isinstance(mediumType, (str, tuple, list, None)) and isinstance(indentationSymbol, str) and "\r" not in indentationSymbol and "\n" not in indentationSymbol and isinstance(indentationCount, int) and indentationCount >= 0:
+		if self.isInitialized() and (mediumType is None or isinstance(mediumType, (str, tuple, list))) and isinstance(indentationSymbol, str) and "\r" not in indentationSymbol and "\n" not in indentationSymbol and isinstance(indentationCount, int) and indentationCount >= 0:
 			stack = [(self.__rootStructureNode, indentationCount)]
 			res = []
 			while stack:
@@ -554,7 +558,7 @@ class Structure:
 
 class Checker:
 	def __init__(self:object, mainTeXPath:str = None, debugLevel:DebugLevel|int = Debug, workflows:str|None = None) -> object:
-		self.__mainTeXPath = os.path.abspath(mainTeXPath.replace("\"", "")) if isinstance(mainTeXPath, str) else None # transfer to the absolute path
+		self.__mainTeXPath = abspath(mainTeXPath.replace("\"", "")) if isinstance(mainTeXPath, str) else None # transfer to the absolute path
 		self.__pointer = None
 		self.__structure = None
 		self.__definitions = {}
@@ -618,6 +622,7 @@ class Checker:
 					return False
 			else:
 				self.__print("There should be non-space characters at the end of the line at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
+				return False
 		else:
 			return None
 	def __fetchBraces(self:object, fileSwitch:bool = False) -> str:
@@ -637,21 +642,24 @@ class Checker:
 						elif self.__pointer.hasNextLine(fileSwitch = fileSwitch):
 							self.__pointer.nextLine(fileSwitch = fileSwitch)
 							mainBody += "\n"
+							continue
 						else:
 							self.__print("A missing \"}\" is detected when scanning the main body at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
-							return False
+							return (False, mainBody)
 					elif "{" == ch:
 						layer += 1
 					elif "}" == ch:
 						layer -= 1
 						if 0 == layer:
+							self.__pointer.nextChar(fileSwitch = fileSwitch)
 							break
 					elif "%" == ch:
 						if self.__pointer.hasNextLine(fileSwitch = fileSwitch):
 							self.__pointer.nextLine(fileSwitch = fileSwitch)
+							continue
 						else:
 							self.__print("There are not following lines after the \"%\" symbol at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
-							return False
+							return (False, mainBody)
 					self.__pointer.nextChar(fileSwitch = fileSwitch)
 				elif self.__pointer.hasNextLine(fileSwitch = fileSwitch):
 					self.__pointer.nextLine(fileSwitch = fileSwitch)
@@ -695,7 +703,7 @@ class Checker:
 				# Citation #
 				line = self.__pointer.getCurrentLine()
 				if "{" in line and "," in line:
-					citation = line[line.index("{") + 1:line.index(",")]
+					citation = line[line.index("{") + 1:line.index(",")].strip()
 				else:
 					self.__print("A line starting with \"@\" contains unexpected citation information at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Warning)
 					if self.__pointer.hasNextLine(fileSwitch = False):
@@ -720,11 +728,12 @@ class Checker:
 					if self.__citations[citation][0] is None:
 						self.__citations[citation][0] = citationContent
 					elif isinstance(self.__citations[citation][0], list):
+						length = len(self.__citations[citation][0])
 						self.__citations[citation][0].append(citationContent)
-						self.__print(																													\
-							"The citation \"{0}\" has already been defined {1} but is defined again at {2}. ".format(													\
+						self.__print(																																			\
+							"The citation \"{0}\" has already been defined {1} but is defined again at {2}. ".format(															\
 								self.__convertEscaped(citation), "twice" if 2 == length else "for {0} times".format(length), self.__pointer.getCurrentLocationDescription()		\
-							), Warning																												\
+							), Warning																																			\
 						)
 					else:
 						self.__citations[citation][0] = [self.__citations[citation][0], citationContent]
@@ -754,7 +763,7 @@ class Checker:
 		buffer = "" # can also use a flag to control the buffer like {0:"plainTextBuffer", 1:"commandBuffer", 2:"mandatoryArgumentBuffer", 3:"optionalArguementBuffer"}
 		stack = [] # indicate the layer of {}
 		isLeftPart = True # indicate the "$" or "$$" got is the left part or not
-		characterChecker = lambda x:(' ' <= x <= '~' and x.isprintable()) or '\t' == ch # check whether a character is valid or not
+		characterChecker = lambda x:(' ' <= x <= '~' and x.isprintable()) or '\t' == x # check whether a character is valid or not
 		while True:
 			if self.__pointer.hasNextChar(): # if there is a character following the current character in this line
 				self.__pointer.nextChar() # move to the next character
@@ -765,8 +774,10 @@ class Checker:
 							self.__structure.addStructureNode("\\" + self.__pointer.getNextChar(fileSwitch = False))
 							self.__pointer.nextChar(fileSwitch = False)
 						elif self.__pointer.getNextChar(fileSwitch = False) in (")", "]"):
-							if not (self.__structure.canLeaveCurrentStructureNode("\\" + self.__pointer.getNextChar(fileSwitch = False)) and self.__structure.leaveCurrentStructureNode("\\" + self.__pointer.getNextChar(fileSwitch = False))):
-								self.__print("Cannot end the current environment ({0}) with command \"{1}\" at {2}. ".format(self.__structure.getCurrentStructureNodeDescription(), buffer, self.__pointer.getCurrentLocationDescription()), Error)
+							closingDelimiter = "\\" + self.__pointer.getNextChar(fileSwitch = False)
+							self.__pointer.nextChar(fileSwitch = False)
+							if not (self.__structure.canLeaveCurrentStructureNode(closingDelimiter) and self.__structure.leaveCurrentStructureNode(closingDelimiter)):
+								self.__print("Cannot end the current environment ({0}) with command \"{1}\" at {2}. ".format(self.__structure.getCurrentStructureNodeDescription(), closingDelimiter, self.__pointer.getCurrentLocationDescription()), Error)
 								return False
 						else:
 							buffer = "\\" # initial a buffer to obtain the command
@@ -787,7 +798,7 @@ class Checker:
 									return False
 								else: # e.g. "\\%" (absorb the next character)
 									self.__pointer.nextChar(fileSwitch = False)
-									self.__structure.addStructureNode("\\" + self.__pointer.getCurrentChar())
+									self.__structure.addPlainText("\\" + self.__pointer.getCurrentChar())
 							elif "\\documentclass" == buffer:
 								if self.__structure.addStructureNode(buffer):
 									self.__print("A new structure node [{0}] is added. ".format(self.__structure.getCurrentStructureNodeDescription()), Debug)
@@ -799,12 +810,13 @@ class Checker:
 								if not self.__skipSpaces():
 									return False
 								flag, mainBody = self.__fetchBraces()
+								if not flag:
+									return False
 								buffer = "\\" + commandName + mainBody if mainBody.startswith("{") else "\\" + commandName + "{" + mainBody + "}"
 								if "begin" == commandName:
 									if self.__structure.addStructureNode(buffer):
 										self.__print("A new structure node [{0}] is added. ".format(self.__structure.getCurrentStructureNodeDescription()), Debug)
 										if buffer == "\\begin{thebibliography}":
-											self.__pointer.nextChar()
 											if not self.__skipSpaces():
 												return False
 											self.__pointer.nextChar()
@@ -825,20 +837,21 @@ class Checker:
 															elif self.__pointer.hasNextLine():
 																self.__pointer.nextLine()
 															else:
-																self.__print(																													\
-																	"An EOF signal is reported while scanning the escaped placeholder(s) in the \"{{}}\" for the \"\\begin{thebibliography}\" command at {0}. ".format(	\
-																		self.__pointer.getCurrentLocationDescription()																				\
-																	), Error																													\
+																self.__print(																																				\
+																	"An EOF signal is reported while scanning the escaped placeholder(s) in the \"{{}}\" for the \"\\begin{{thebibliography}}\" command at {0}. ".format(		\
+																		self.__pointer.getCurrentLocationDescription()																										\
+																	), Error																																				\
 																)
 																return False
 													elif self.__pointer.hasNextLine():
 														self.__pointer.nextLine()
 													else:
-														self.__print(																														\
-															"An EOF signal is reported while scanning the non-escaped placeholder(s) in the \"{{}}\" for the \"\\begin{thebibliography}\" command at {0}. ".format(	\
-																self.__pointer.getCurrentLocationDescription()																					\
-															), Error																														\
+														self.__print(																																					\
+															"An EOF signal is reported while scanning the non-escaped placeholder(s) in the \"{{}}\" for the \"\\begin{{thebibliography}}\" command at {0}. ".format(		\
+																self.__pointer.getCurrentLocationDescription()																											\
+															), Error																																					\
 														)
+														return False
 											else:
 												if "\\" == ch: # handle the placeholder in the form of "\\#"
 													if self.__pointer.hasNextChar():
@@ -858,16 +871,17 @@ class Checker:
 															if remainingLine.startswith("\\bibitem"):
 																break
 															else:
-																self.__print(																											\
-																	"Without a pair of \"{{}}\" surrounded, the \"\\bibitem\" command instead of others should be right after the placeholder at {0}. ".format(	\
-																		self.__pointer.getCurrentLocationDescription()																		\
-																	), Error																											\
+																self.__print(																																		\
+																	"Without a pair of \"{{}}\" surrounded, the \"\\bibitem\" command instead of others should be right after the placeholder at {0}. ".format(		\
+																		self.__pointer.getCurrentLocationDescription()																								\
+																	), Error																																		\
 																)
+																return False
 														else:
-															self.__print(																								\
-																"Without a pair of \"{{}}\" surrounded, the \"\\bibitem\" command should be right after the placeholder at {0}. ".format(		\
-																	self.__pointer.getCurrentLocationDescription()															\
-																), Error																								\
+															self.__print(																													\
+																"Without a pair of \"{{}}\" surrounded, the \"\\bibitem\" command should be right after the placeholder at {0}. ".format(	\
+																	self.__pointer.getCurrentLocationDescription()																			\
+																), Error																													\
 															)
 															return False
 													elif self.__pointer.hasNextLine():
@@ -879,10 +893,12 @@ class Checker:
 										self.__print("Failed to initialize a new structure node via \"{0}\" at {1}. ".format(buffer, self.__pointer.getCurrentLocationDescription()), Error)
 										return False
 								elif "bibliography" == commandName:
-									if self.__pointer.addPointerNode(buffer[buffer.index("{") + 1:-1]) or self.__pointer.addPointerNode(buffer[buffer.index("{") + 1:-1] + ".bib"):
+									bibArg = buffer[buffer.index("{") + 1:-1]
+									bibTarget = bibArg if bibArg.strip().lower().endswith(".bib") else bibArg.strip() + ".bib"
+									if self.__pointer.addPointerNode(bibTarget, False) or self.__pointer.addPointerNode(bibArg, False):
 										self.__print("A new Bib pointer node \"{0}\" is added. ".format(self.__pointer.getCurrentLocation()[0]), Debug)
 										if self.__handleBibTeX():
-											break # break the loop for fetching the string within the {} to avoid moving to the next character repeatedly
+											continue # continue resolving the parent file after finishing BibTeX
 										else:
 											return False
 									else:
@@ -898,10 +914,10 @@ class Checker:
 										else:
 											self.__print("Leave current structure node [{0}] with \"{1}\". ".format(leavingQueue[0], buffer), Debug)
 									else:
-										self.__print(																							\
-											"Cannot end the current environment [{0}] with command \"{1}\" at {2}. ".format(								\
-												self.__structure.getCurrentStructureNodeDescription(), buffer, self.__pointer.getCurrentLocationDescription()		\
-											), Error																							\
+										self.__print(																											\
+											"Cannot end the current environment [{0}] with command \"{1}\" at {2}. ".format(									\
+												self.__structure.getCurrentStructureNodeDescription(), buffer, self.__pointer.getCurrentLocationDescription()	\
+											), Error																											\
 										)
 										return False
 								elif "input" == commandName:
@@ -925,10 +941,10 @@ class Checker:
 											self.__pointer.nextChar(fileSwitch = False)
 											ch = self.__pointer.getCurrentChar()
 											if ch in ("\\", "{"):
-												self.__print(																									\
-													"An unexpected character \"{0}\" appears while scanning the {1} at {2}. ".format(										\
-														self.__convertEscaped(ch), "citation" if "\\bibitem" == buffer else "label", self.__pointer.getCurrentLocationDescription()	\
-													), Error																									\
+												self.__print(																															\
+													"An unexpected character \"{0}\" appears while scanning the {1} at {2}. ".format(													\
+														self.__convertEscaped(ch), "citation" if "\\bibitem" == buffer else "label", self.__pointer.getCurrentLocationDescription()		\
+													), Error																															\
 												)
 												return False
 											elif "}" == ch:
@@ -940,7 +956,7 @@ class Checker:
 											label += "\n"
 											while self.__pointer.hasNextChar(fileSwitch = False) and self.__pointer.getNextChar(fileSwitch = False) in (" ", "\t"):
 												self.__pointer.nextChar(fileSwitch = False)
-												citation += self.__pointer.getCurrentChar()
+												label += self.__pointer.getCurrentChar()
 											if not self.__pointer.hasNextChar(fileSwitch = False):
 												self.__print("Two or more consecutive line breaks are not allowed during the label scanning at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
 												return False
@@ -984,6 +1000,8 @@ class Checker:
 										elif self.__pointer.hasNextLine():
 											self.__pointer.nextLine()
 											citationContent += "\n"
+										else:
+											break
 									
 									# Handle Dict #
 									if label in self.__citations:
@@ -991,13 +1009,14 @@ class Checker:
 											self.__citations[label][0] = citationContent
 										elif isinstance(self.__citations[label][0], list):
 											length = len(self.__citations[label][0])
-											self.__print(																													\
-												"The citation \"{0}\" has already been defined {1} but is defined again at {2}. ".format(													\
-													self.__convertEscaped(label), "twice" if 2 == length else "for {0} times".format(length), self.__pointer.getCurrentLocationDescription()		\
-												), Warning																												\
+											self.__citations[label][0].append(citationContent)
+											self.__print(																																		\
+												"The citation \"{0}\" has already been defined {1} but is defined again at {2}. ".format(														\
+													self.__convertEscaped(label), "twice" if 2 == length else "for {0} times".format(length), self.__pointer.getCurrentLocationDescription()	\
+												), Warning																																		\
 											)
 										else:
-											self.__citations[label][0] = [self.__citations[label][0], False]
+											self.__citations[label][0] = [self.__citations[label][0], citationContent]
 											self.__print("The citation \"{0}\" has already existed but is defined again at {1}. ".format(self.__convertEscaped(label), self.__pointer.getCurrentLocationDescription()), Warning)
 									else:
 										self.__citations[label] = [citationContent, 0] # [citationContent, citeCount]
@@ -1008,10 +1027,10 @@ class Checker:
 											self.__labels[label][0] = self.__structure.getCurrentStructureNodeDescription()
 										elif isinstance(self.__labels[label][0], list):
 											length = len(self.__labels[label][0])
-											self.__print(																													\
-												"The label \"{0}\" has already been defined {1} but is defined again at {2}. ".format(														\
-													self.__convertEscaped(label), "twice" if 2 == length else "for {0} times".format(length), self.__pointer.getCurrentLocationDescription()		\
-												), Warning																												\
+											self.__print(																																		\
+												"The label \"{0}\" has already been defined {1} but is defined again at {2}. ".format(															\
+													self.__convertEscaped(label), "twice" if 2 == length else "for {0} times".format(length), self.__pointer.getCurrentLocationDescription()	\
+												), Warning																																		\
 											)
 											self.__labels[label][0].append(self.__pointer.getCurrentLocationDescription())
 										else:
@@ -1131,10 +1150,10 @@ class Checker:
 											elif "]" == ch:
 												break
 											else:
-												self.__print(																				\
+												self.__print(																									\
 													"Only digits instead of the character \"{0}\" can be used to indicate the option count at {1}. ".format(	\
 														"\\" + ch if ch in ("\\", "\"", "\'") else ch, self.__pointer.getCurrentLocationDescription()			\
-													), Error																				\
+													), Error																									\
 												)
 												return False
 										elif not self.__skipSpaces():
@@ -1169,7 +1188,7 @@ class Checker:
 													self.__pointer.nextLine(fileSwitch = False)
 													defaultValue += "\n"
 												else:
-													self.__print("A missing \"]\" is detected when scanning the default value option at {0}. ".self.__pointer.getCurrentLocationDescription(), Error)
+													self.__print("A missing \"]\" is detected when scanning the default value option at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
 													return False
 											elif "[" == ch:
 												layer += 1
@@ -1199,7 +1218,7 @@ class Checker:
 									return False
 								self.__definitions[newcommand] = [counter, defaultValue, mainBody]
 								self.__print("The value of the command \"{0}\" has been set to {1}. ".format(newcommand, self.__definitions[newcommand]), Debug)
-							elif buffer in ("\\newenvironment", "\\newenvironment"):
+							elif buffer in ("\\newenvironment", "\\renewenvironment"):
 								if not self.__skipSpaces():
 									return False
 								self.__pointer.nextChar()
@@ -1217,8 +1236,11 @@ class Checker:
 											else:
 												self.__print("The environment should only contain letters but it is not at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
 												return False
+										else:
+											self.__print("A missing \"}\" is detected when scanning the environment name at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
+											return False
 								else:
-									ch = self.__pointer.getNextChar()
+									ch = self.__pointer.getCurrentChar()
 									if "A" <= ch <= "Z" or "a" <= ch <= "z":
 										environmentName = ch
 									else:
@@ -1324,7 +1346,7 @@ class Checker:
 	def __setup(self:object) -> bool:
 		try:
 			if not isinstance(self.__mainTeXPath, str):
-				tmpMainTexPath = self.__input("Please input the main tex path: ", Prompt)
+				tmpMainTexPath = self.__input("Please input the main tex path: ")
 				if tmpMainTexPath is None:
 					self.__print("Setup canceled. ", Error)
 					return False
@@ -1332,19 +1354,19 @@ class Checker:
 					self.__mainTeXPath = tmpMainTexPath.replace("\"", "")
 					self.__print("The main tex path is set to \"{0}\". ".format(self.__mainTeXPath), Info)
 					return self.__setup()
-			elif os.path.isfile(self.__mainTeXPath):
-				if os.path.splitext(self.__mainTeXPath)[1].lower() != ".tex":
+			elif isfile(self.__mainTeXPath):
+				if splitext(self.__mainTeXPath)[1].lower() != ".tex":
 					self.__print("The main tex path is set to a file whose extension is not \".tex\". ", Warning)
 				return self.__resolve()
-			elif os.path.isdir(self.__mainTeXPath):
+			elif isdir(self.__mainTeXPath):
 				self.__print("Since a folder was specified, the program is scanning the folder now. ", Info)
 				self.__print("If it takes too long time, please use \"Ctrl+C\" to stop the scanning. ", Info)
 				possibleTargets = []
 				try:
-					for root, dirs, files in os.walk(self.__mainTeXPath):
+					for root, dirs, files in walk(self.__mainTeXPath):
 						for fileName in files:
-							if os.path.splitext(fileName)[1].lower() in (".tex", ):
-								possibleTargets.append(os.path.join(root, fileName))
+							if splitext(fileName)[1].lower() in (".tex", ):
+								possibleTargets.append(join(root, fileName))
 				except KeyboardInterrupt:
 					self.__print("Scanning is interrupted by users. The results may be incomplete. ", Warning)
 				if len(possibleTargets) > 1:
@@ -1357,7 +1379,7 @@ class Checker:
 					except KeyboardInterrupt:
 						print() # print an empty line
 						self.__print("\nPrinting is interrupted by users. The results may be incomplete. ", Warning)
-					choice = self.__input("Please select a tex file as the main file to continue: ", Prompt)
+					choice = self.__input("Please select a tex file as the main file to continue: ")
 					try:
 						choice = int(choice)
 					except:
@@ -1378,13 +1400,8 @@ class Checker:
 						self.__print("The main tex path is set to \"{0}\". ".format(self.__mainTeXPath), Info)
 						return self.__resolve()
 					else:
-						try:
-							self.__mainTeXPath = choice[int(choice) - 1]
-							self.__print("The main tex path is set to \"{0}\". ".format(self.__mainTeXPath), Info)
-							return self.__resolve()
-						except:
-							self.__print("An invalid choice was selected. Failed to resolve main tex. ", Error)
-							return False
+						self.__print("An invalid choice was selected. Failed to resolve main tex. ", Error)
+						return False
 				elif len(possibleTargets) == 1:
 					self.__mainTeXPath = possibleTargets[0]
 					self.__print("The main tex path is set to \"{0}\" automatically since there is only one tex file detected. ".format(self.__mainTeXPath), Info)
@@ -1396,32 +1413,38 @@ class Checker:
 				self.__print("Setup failed since the main tex cannot be read. ", Error)
 				return False
 		except KeyboardInterrupt:
-			self.__print("The setup procedure is interrupted by users at {0}. ".format(self.__pointer.getCurrentLocationDescription()), Error)
+			location = self.__pointer.getCurrentLocationDescription() if self.__pointer is not None else "setup"
+			self.__print("The setup procedure is interrupted by users at {0}. ".format(location), Error)
 			return False
 		except BaseException as e:
-			self.__print("Exceptions occurred during the setup at {0}. Details are as follows. ".format(self.__pointer.getCurrentLocationDescription()), Critical)
+			location = self.__pointer.getCurrentLocationDescription() if self.__pointer is not None else "setup"
+			self.__print("Exceptions occurred during the setup at {0}. Details are as follows. ".format(location), Critical)
 			self.__print(e, Critical, indentationCount = 1)
 			return False
 	def __selectAnOption(self:object, flag:bool) -> str:
 		self.__print("\n" + "#" * 100, Prompt)
 		if isinstance(flag, bool) and flag:
-			d = {"B":"Build", "C":"Clear", "D":"Debug", "E":"Exit", "N":"New", "P":"Pause", "R":"Reload", "S":"Statistics", "T":"Tree"}
-			self.__print(																												\
+			d = {"B":"Build", "C":"Clear", "D":"Debug", "E":"Exit", "I":"Independence", "N":"New", "O":"Open", "P":"Pause", "R":"Reload", "S":"Statistics", "T":"Tree"}
+			self.__print(																																		\
 				"Obtained {0} pointer node(s), {1} abstracted/brief structure node(s), and {2} detailed structure node(s). ".format(							\
 					self.__pointer.getTree().count("\n") + 1, self.__structure.getTree("B").count("\n") + 1, self.__structure.getTree("D").count("\n") + 1		\
-				), Info																												\
+				), Info																																			\
 			)
 			upperLevel = self.__pointer.getBaseFolderPath()
 			upperLevels = upperLevel.replace("\\", "/").split("/")
-			upperLevel = os.path.join(upperLevel, "..") if len(upperLevels) <= 1 else os.sep.join(upperLevels[:-1])
-			if os.path.isdir(os.path.join(upperLevel, "Content")) and (os.path.isdir(os.path.join(upperLevel, "Figure")) or os.path.isdir(os.path.join(upperLevel, "Figures"))) and (				\
-				os.path.isdir(os.path.join(upperLevel, "ACMConference")) or os.path.isdir(os.path.join(upperLevel, "ACMJournal")) or os.path.isdir(os.path.join(upperLevel, "Elsevier"))		\
-				or os.path.isdir(os.path.join(upperLevel, "IEEEConference")) or os.path.isdir(os.path.join(upperLevel, "IEEEJournal")) or os.path.isdir(os.path.join(upperLevel, "MDPI"))		\
-				or os.path.isdir(os.path.join(upperLevel, "TSP")) or os.path.isdir(os.path.join(upperLevel, "Springer")) or os.path.isdir(os.path.join(upperLevel, "Wiley"))					\
+			upperLevel = join(upperLevel, "..") if len(upperLevels) <= 1 else sep.join(upperLevels[:-1])
+			if isdir(join(upperLevel, "Content")) and (isdir(join(upperLevel, "Figure")) or isdir(join(upperLevel, "Figures"))) and (	\
+				isdir(join(upperLevel, "ACMConference")) or isdir(join(upperLevel, "ACMConferences"))									\
+				or isdir(join(upperLevel, "ACMJournal")) or isdir(join(upperLevel, "ACMJournals"))										\
+				or isdir(join(upperLevel, "Elsevier")) or isdir(join(upperLevel, "IEEEConference"))										\
+				or isdir(join(upperLevel, "IEEEConferences")) or isdir(join(upperLevel, "IEEEJournal"))									\
+				or isdir(join(upperLevel, "IEEEJournals")) or isdir(join(upperLevel, "MDPI"))											\
+				or isdir(join(upperLevel, "Nature")) or isdir(join(upperLevel, "TSP"))													\
+				or isdir(join(upperLevel, "Springer")) or isdir(join(upperLevel, "Wiley"))												\
 			):
 				d["A"] = "Automatic"
 		else:
-			d = {"B":"Build", "C":"Clear", "D":"Debug", "E":"Exit", "N":"New", "P":"Pause", "R":"Reload"}
+			d = {"B":"Build", "C":"Clear", "D":"Debug", "E":"Exit", "I":"Independence", "N":"New", "O":"Open", "P":"Pause", "R":"Reload"}
 		self.__print("Possible choices are listed as follows. ", Prompt)
 		for key, value in sorted(d.items()):
 			self.__print("{0} = {1}".format(key, value), Prompt, indentationCount = 1)
@@ -1445,23 +1468,27 @@ class Checker:
 					invalid = False
 		self.__print("#" * 100 + "\n", Prompt)
 		return choices
-	def __doAutomaticBuilding(self:object) -> bool:
+	def __doAutomaticBuilding(self:object) -> bool: # A
 		# Traverse #
 		mainTeXPaths, upperLevel = [], self.__pointer.getBaseFolderPath()
 		upperLevels = upperLevel.replace("\\", "/").split("/")
-		upperLevel = os.path.join(upperLevel, "..") if len(upperLevels) <= 1 else os.sep.join(upperLevels[:-1])
-		for objectName in os.listdir(upperLevel):
-			objectPath = os.path.join(upperLevel, objectName)
-			if objectName in ("ACMConference", "ACMJournal", "Elsevier", "IEEEConference", "IEEEJournal", "MDPI", "TSP", "Springer", "Wiley"):
+		upperLevel = join(upperLevel, "..") if len(upperLevels) <= 1 else sep.join(upperLevels[:-1])
+		for objectName in listdir(upperLevel):
+			objectPath = join(upperLevel, objectName)
+			if isdir(objectPath) and objectName in (															\
+				"ACMConference", "ACMConferences", "ACMJournal", "ACMJournals", "Elsevier", "IEEEConference", 	\
+				"IEEEConferences", "IEEEJournal", "IEEEJournals", "MDPI", "Nature", "TSP", "Springer", "Wiley"	\
+			):
 				mainTeXPath = None
-				for subObjectName in os.listdir(objectPath):
-					if os.path.splitext(subObjectName)[1].lower() == ".tex":
+				for subObjectName in listdir(objectPath):
+					if splitext(subObjectName)[1].lower() == ".tex":
 						if mainTeXPath is None:
-							mainTeXPath = os.path.join(objectPath, subObjectName)
+							mainTeXPath = join(objectPath, subObjectName)
 						else:
 							break
 				else: # the ``for`` breaks naturally
-					mainTeXPaths.append(mainTeXPath)
+					if mainTeXPath is not None:
+						mainTeXPaths.append(mainTeXPath)
 		
 		# Handle #
 		booleans, length = [], len(mainTeXPaths)
@@ -1479,19 +1506,19 @@ class Checker:
 			self.__print("Nothing was proceeded. ", Warning)
 			self.__exitCode = EXIT_FAILURE
 			return False
-	def __doBuildPDF(self:object) -> bool:
+	def __doBuildPDF(self:object) -> bool: # B
 		# Begin #
-		if not (isinstance(self.__mainTeXPath, str) and os.path.isfile(self.__mainTeXPath)):
+		if not (isinstance(self.__mainTeXPath, str) and isfile(self.__mainTeXPath)):
 			self.__print("Cannot build since the main TEX file is not specified or does not exist. ", Error)
 			return None
 		bRets = [True] * 5
-		mainTexFolderPath, mainTexFileNameExt = os.path.split(self.__mainTeXPath)
-		mainTexFileName = os.path.splitext(mainTexFileNameExt)[0]
+		mainTexFolderPath, mainTexFileNameExt = split(self.__mainTeXPath)
+		mainTexFileName = splitext(mainTexFileNameExt)[0]
 		
 		# Extension #
-		casCommonStyFilePath = os.path.join(mainTexFolderPath, "cas-common.sty")
+		casCommonStyFilePath = join(mainTexFolderPath, "cas-common.sty")
 		try:
-			if os.path.isfile(casCommonStyFilePath):
+			if isfile(casCommonStyFilePath):
 				with open(casCommonStyFilePath, "rb") as f:
 					bContent = f.read()
 			else:
@@ -1514,20 +1541,20 @@ class Checker:
 					self.__print(e, Error, indentationCount = 1)
 		
 		# Remove #
-		synctexGzFilePath = os.path.join(mainTexFolderPath, mainTexFileName + ".synctex.gz")
-		if os.path.isfile(synctexGzFilePath):
+		synctexGzFilePath = join(mainTexFolderPath, mainTexFileName + ".synctex.gz")
+		if isfile(synctexGzFilePath):
 			try:
-				os.remove(synctexGzFilePath)
+				remove(synctexGzFilePath)
 			except BaseException as e:
 				bRets[0] = False
 				self.__print("Failed to remove the file \"{0}\" due to exceptions. Details are as follows. ".format(synctexGzFilePath), Warning)
 				self.__print(e, Warning, indentationCount = 1)
-		for item in os.listdir(mainTexFolderPath): # do not use the ``os.walk``
-			name, ext = os.path.splitext(item)
-			if name == mainTexFileName and ext in (".aux", ".blg", ".log", ".out", ".toc", ".gz"):
-				assistanceFilePath = os.path.join(mainTexFolderPath, item)
+		for item in listdir(mainTexFolderPath): # do not use ``walk``
+			name, ext = splitext(item)
+			if name == mainTexFileName and ext in (".aux", ".blg", ".gz", ".log", ".out", ".synctex(busy)", ".toc"):
+				assistanceFilePath = join(mainTexFolderPath, item)
 				try:
-					os.remove(assistanceFilePath)
+					remove(assistanceFilePath)
 				except BaseException as e:
 					bRets[0] = False
 					self.__print("Failed to remove the file \"{0}\" due to exceptions. Details are as follows. ".format(assistanceFilePath), Warning)
@@ -1535,15 +1562,18 @@ class Checker:
 		
 		# Compile #
 		startTime = perf_counter()
-		if ".bib\n" in self.__pointer.getTree() + "\n": # pdflatex -> bibtex -> pdflatex -> pdflatex
+		try:
+			if self.__pointer is not None and self.__pointer.isInitialized() and ".bib\n" in (self.__pointer.getTree() or "") + "\n": # pdflatex -> bibtex -> pdflatex -> pdflatex
+				process = Popen(["pdflatex", mainTexFileNameExt], cwd = mainTexFolderPath)
+				bRets[1] = process.wait() == EXIT_SUCCESS
+				process = Popen(["bibtex", mainTexFileName + ".aux"], cwd = mainTexFolderPath) # the relative path must be used
+				bRets[2] = process.wait() == EXIT_SUCCESS
 			process = Popen(["pdflatex", mainTexFileNameExt], cwd = mainTexFolderPath)
-			bRets[1] = process.wait() == EXIT_SUCCESS
-			process = Popen(["bibtex", mainTexFileName + ".aux"], cwd = mainTexFolderPath) # the relative path must be used
-			bRets[2] = process.wait() == EXIT_SUCCESS
-		process = Popen(["pdflatex", mainTexFileNameExt], cwd = mainTexFolderPath)
-		bRets[3] = process.wait() == EXIT_SUCCESS
-		process = Popen(["pdflatex", mainTexFileNameExt], cwd = mainTexFolderPath)
-		bRets[4] = process.wait() == EXIT_SUCCESS
+			bRets[3] = process.wait() == EXIT_SUCCESS
+			process = Popen(["pdflatex", mainTexFileNameExt], cwd = mainTexFolderPath)
+			bRets[4] = process.wait() == EXIT_SUCCESS
+		except:
+			bRets[1], bRets[2], bRets[3], bRets[4] = False, False, False, False
 		endTime = perf_counter()
 		timeDelta = endTime - startTime
 		
@@ -1556,7 +1586,7 @@ class Checker:
 			self.__print(bRets, Warning, indentationCount = 1)
 			self.__exitCode = EXIT_FAILURE
 		return bRet
-	def __doSetDebugLevel(self:object) -> bool:
+	def __doSetDebugLevel(self:object) -> bool: # D
 		self.__print("Current debug level is {0} ({1}). ".format(self.__debugLevel.name, self.__debugLevel.value), Prompt)
 		d = {"P":Prompt, "C":Critical, "E":Error, "W":Warning, "I":Info, "D":Debug}
 		for key, value in d.items():
@@ -1575,12 +1605,56 @@ class Checker:
 				self.__debugLevel = d[ch]
 				self.__print("The debug level has been changed to {0}. ".format(self.__debugLevel), Info)
 			return True
-	def __printStatistics(self:object) -> bool:
+	def __handleDirectory(self:object, path:str) -> bool:
+		try:
+			directoryPath = str(path)
+		except:
+			return False
+		if directoryPath:
+			try:
+				makedirs(directoryPath, exist_ok = True)
+				return True
+			except:
+				return False
+		else:
+			return True
+	def __doCreateNewTeX(self:object, encoding:str = "utf-8") -> bool: # N
+		filePath = self.__input("Please input the file path for creating a new TeX file: ")
+		if filePath is None:
+			self.__print("Nothing has been proceeded due to the cancellation caused by users. ", Warning)
+			return False
+		else:
+			filePath = filePath.replace("\"", "")
+			if isfile(filePath):
+				answer = self.__input("That file already existed. Would you like to overwrite the file? ")
+				if answer is None or answer.upper() not in ("Y", "YES", "T", "TRUE", "1"):
+					self.__print("Overwriting canceled by users. ", Debug)
+					return False
+			elif isdir(filePath):
+				self.__print("Failed to create the new TeX file \"{0}\" since the path existed to be a folder. ".format(filePath), Error)
+				return False
+			elif exists(filePath):
+				self.__print("Failed to create the new TeX file \"{0}\" since the path existed to be an unknown object. ".format(filePath), Error)
+				return False
+			if self.__handleDirectory(dirname(filePath)):
+				try:
+					with open(filePath, "w", encoding = encoding) as f:
+						f.write("\\documentclass[a4paper]{article}\n\\setlength{\\parindent}{0pt}\n\\usepackage{amsmath,amssymb}\n\\usepackage{bm}\n\n\\begin{document}\n\n\\end{document}")
+					self.__print("Successfully created the new TeX file \"{0}\". ".format(filePath), Debug)
+					return True
+				except BaseException as e:
+					self.__print("Failed to create the new TeX file \"{0}\" due to exceptions. Details are as follows. ".format(filePath), Error)
+					self.__print(e, Error, indentationCount = 1)
+					return False
+			else:
+				self.__print("Failed to create the new TeX file \"{0}\" since the parent folder is not created successfully. ".format(filePath), Error)
+				return False
+	def __printStatistics(self:object) -> bool: # S
 		pointerTree, structureBriefTree, structureDetailedTree = self.__pointer.getTree().split("\n"), self.__structure.getTree("B").split("\n"), self.__structure.getTree("D").split("\n")
-		self.__print(																							\
-			"Obtained {0} pointer node(s), {1} abstracted/brief structure node(s), and {2} detailed structure node(s). ".format(		\
-				len(pointerTree), len(structureBriefTree), len(structureDetailedTree)										\
-			), Info																							\
+		self.__print(																												\
+			"Obtained {0} pointer node(s), {1} abstracted/brief structure node(s), and {2} detailed structure node(s). ".format(	\
+				len(pointerTree), len(structureBriefTree), len(structureDetailedTree)												\
+			), Info																													\
 		)
 		
 		# Tree #
@@ -1599,7 +1673,7 @@ class Checker:
 		self.__print(d, Info)
 		
 		# Commands #
-		self.__print("There are {0} commands defined. ".format(len(self.__definitions)) if len(self.__definitions) > 1 else "There is 1 command defined. ", Info)
+		self.__print("There is 1 command defined. " if 1 == len(self.__definitions) else "There are {0} commands defined. ".format(len(self.__definitions)), Info)
 		self.__print("Commands defined: {0}".format(self.__definitions), Debug)
 		
 		# Labels #
@@ -1702,19 +1776,7 @@ class Checker:
 		self.__print("Citations defined for citing: {0}".format(self.__citations), Debug)
 		
 		return True
-	def __handleFolder(self:object, fd:str) -> bool:
-		folder = str(fd)
-		if not folder:
-			return True
-		elif os.path.exists(folder):
-			return os.path.isdir(folder)
-		else:
-			try:
-				os.makedirs(folder)
-				return True
-			except:
-				return False
-	def __drawTree(self:object, strings:str, path:str) -> bool:
+	def __drawTree(self:object, strings:str, path:str) -> bool: # T
 		if isinstance(strings, str) and isinstance(path, str):
 			try:
 				Digraph = __import__("graphviz").Digraph
@@ -1755,10 +1817,10 @@ class Checker:
 	def __doPrintTree(self:object) -> bool:
 		if self.__flag:
 			self.__print("Possible tree drawing options are as follows. ", Prompt)
-			d = {																																		\
-				"PP":"Print the pointer", "PSA":"Print the structure abstract", "PSB":"Print the structure briefly", "PSD":"Print the structure in detail", 								\
+			d = {																																								\
+				"PP":"Print the pointer", "PSA":"Print the structure abstract", "PSB":"Print the structure briefly", "PSD":"Print the structure in detail", 					\
 				"DP":"Draw/Dump the pointer", "DSA":"Draw/Dump the structure abstract", "DSB":"Draw/Dump the structure briefly", "DSD":"Draw/Dump the structure in detail", 	\
-				"R":"Return"																																\
+				"R":"Return"																																					\
 			}
 			for key, value in d.items():
 				self.__print("{0} = {1}".format(key, value), Prompt, indentationCount = 1)
@@ -1785,22 +1847,24 @@ class Checker:
 					self.__exitCode = EXIT_FAILURE
 					return False
 				else:
-					path = path.replace("\"", "")
-					if path.lower().endswith(".gv.pdf"):
+					path = path.replace("\"", "").strip()
+					if not path:
+						path = "pointer.gv" if "P" == ch[1] else "structure.gv"
+					elif path.lower().endswith(".gv.pdf"):
 						path = path[:-4]
 					elif not path.lower().endswith(".gv"):
 						path += ".gv"
 					self.__print("The path for drawing or dumping the tree is set to \"{0}\". ".format(path), Debug)
-					if (os.path.exists(path) or os.path.exists(path + ".pdf")):
+					if (exists(path) or exists(path + ".pdf")):
 						answer = self.__input("The target path seems to exist. Overwrite or not [yN]? ")
 						if answer is None or answer.upper() not in ("Y", "YES", "TRUE", "OK", "1"):
 							self.__print("Users cancel the operation due to the file's existence. ", Warning)
 							self.__exitCode = EXIT_FAILURE
 							return False
-					if self.__handleFolder(os.path.split(path)[0]):
-						return self.__drawTree(self.__pointer.getTree() if "P" == ch[1] else self.__structure.getTree(ch[2]), path if path else ("pointer.gv" if "P" == ch[1] else "structure.gv"))
+					if self.__handleDirectory(dirname(path)):
+						return self.__drawTree(self.__pointer.getTree() if "P" == ch[1] else self.__structure.getTree(ch[2]), path)
 					else:
-						self.__print("Failed to save the tree since the parent folder is not created. ", Error)
+						self.__print("Failed to save the tree since the parent folder is not created successfully. ", Error)
 						self.__exitCode = EXIT_FAILURE
 						return False
 			else:
@@ -1828,7 +1892,11 @@ class Checker:
 					self.__doSetDebugLevel()
 				elif "E" == ch:
 					return self.__exitCode if self.__flag else EOF
+				elif "I" == ch:
+					self.__print("The \"Independence\" feature has not been implemented yet. ", Warning)
 				elif "N" == ch:
+					self.__doCreateNewTeX()
+				elif "O" == ch:
 					self.__mainTeXPath = None
 					self.__pointer = None
 					self.__structure = None
@@ -1848,7 +1916,7 @@ class Checker:
 
 
 def clearScreen(fakeClear:int = 120) -> bool:
-	if CLEAR_SCREEN_COMMAND is not None and not os.system(CLEAR_SCREEN_COMMAND):
+	if CLEAR_SCREEN_COMMAND is not None and not system(CLEAR_SCREEN_COMMAND):
 		return True
 	else:
 		try:
@@ -1877,21 +1945,21 @@ def preExit(countdownTime:int = 5) -> None:
 def main() -> int:
 	clearScreen()
 	if len(argv) >= 3:
-		processPool = [os.system(STARTUP_COMMAND_FORMAT.format(executable, __file__, mainTeXPath)) for mainTeXPath in argv[1:]]
-		print(																									\
-			"As multiple options were given, {0} child processes have been launched, where {1} succeeded and {2} failed. ".format(		\
-				len(processPool), 																					\
-				processPool.count(EXIT_SUCCESS), 																	\
-				len(processPool) - processPool.count(EXIT_SUCCESS)													\
-			)																									\
+		processPool = [system(STARTUP_COMMAND_FORMAT.format(executable, __file__, mainTeXPath)) for mainTeXPath in argv[1:]]
+		print(																														\
+			"As multiple options were given, {0} child processes have been launched, where {1} succeeded and {2} failed. ".format(	\
+				len(processPool), 																									\
+				processPool.count(EXIT_SUCCESS), 																					\
+				len(processPool) - processPool.count(EXIT_SUCCESS)																	\
+			)																														\
 		)
 		preExit()
 		return EXIT_SUCCESS if not any(processPool) else EXIT_FAILURE
 	else:
 		checker = Checker(argv[1] if 2 == len(argv) else None)
-		checker.mainBoard()
+		exitCode = checker.mainBoard()
 		preExit()
-		return EXIT_SUCCESS if checker else EXIT_FAILURE
+		return EXIT_SUCCESS if exitCode == EXIT_SUCCESS else EXIT_FAILURE
 
 
 
